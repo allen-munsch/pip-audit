@@ -454,6 +454,20 @@ It can also be passed multiple times, to ignore multiple reports:
 $ pip-audit --ignore-vuln CVE-XXX-YYYY --ignore-vuln CVE-ZZZ-AAAA
 ```
 
+You can also keep ignores in a `.pip-audit-ignore` file (or pass one with
+`--ignore-file`). Each line is an advisory ID, optionally followed by a
+`YYYY-MM-DD` expiry date; once that date passes, the entry stops being
+ignored. Lines may carry `#` comments, and entries with no date never expire,
+so existing plain-ID lists keep working:
+
+```console
+# .pip-audit-ignore
+# never expires
+GHSA-w596-4wvx-j9j6
+# stops being ignored after 2026-12-31
+GHSA-abcd-1234-5678 2026-12-31 # trailing comments are fine
+```
+
 ### `pip-audit` takes longer than I expect!
 
 Depending on how you're using it, `pip-audit` may have to perform its

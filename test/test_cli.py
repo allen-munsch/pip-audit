@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from pathlib import Path
 
 import pretend  # type: ignore
@@ -232,3 +233,90 @@ def test_environment_variable(monkeypatch):
     assert args.output == Path("/tmp/fake")
     assert not args.progress_spinner
     assert args.vulnerability_service == VulnerabilityServiceChoice.Osv
+
+
+class TestIgnoreFile:
+    """CLI behaviour of .pip-audit-ignore / --ignore-file with expiry dates."""
+
+    @staticmethod
+    def _run(capsys, monkeypatch, tmp_path, args, vuln_ids):
+        """Run pip-audit main with a dummy source reporting vuln_ids.
+
+        vuln_ids: list of (id, should_be_ignored) is not used; instead the
+        stub's has_any_id checks membership in the ignore set, so the CLI's
+        real filtering decides.
+        """
+        dummysource = pretend.stub(fix=lambda a: None)
+        monkeypatch.setattr(pip_audit._cli, "PipSource", lambda *a, **kw: dummysource)
+
+        parser = pip_audit._cli._parser()
+        monkeypatch.setattr(pip_audit._cli, "_parse_args", lambda *a: parser.parse_args(args))
+
+        result = [
+            (
+                pretend.stub(
+                    is_skipped=lambda: False,
+                    name="pkg",
+                    canonical_name="pkg",
+                    version=1,
+                ),
+                [
+                    pretend.stub(
+                        fix_versions=[2],
+                        id=vid,
+                        aliases=set(),
+                        has_any_id=lambda x, vid=vid: vid in x,
+                    )
+                    for vid in vuln_ids
+                ],
+            )
+        ]
+        auditor = pretend.stub(audit=lambda a: result)
+        monkeypatch.setattr(pip_audit._cli, "Auditor", lambda *a, **kw: auditor)
+        monkeypatch.setattr(
+            pip_audit._cli, "resolve_fix_versions", lambda *a, **kw: []
+        )
+
+        monkeypatch.chdir(tmp_path)
+        try:
+            pip_audit._cli.audit()
+            code = 0
+        except SystemExit as exc:
+            code = exc.code
+        return code, capsys.readouterr()
+
+    def test_plain_id_in_default_file_is_ignored(self, capsys, monkeypatch, tmp_path):
+        (tmp_path / ".pip-audit-ignore").write_text("GHSA-plain\n")
+        code, out = self._run(capsys, monkeypatch, tmp_path, [], ["GHSA-plain"])
+        assert code == 0
+        assert "No known vulnerabilities found, 1 ignored" in out.err
+
+    def test_future_date_entry_is_ignored(self, capsys, monkeypatch, tmp_path):
+        future = (date.today() + timedelta(days=365)).isoformat()
+        (tmp_path / ".pip-audit-ignore").write_text(f"GHSA-future {future}\n")
+        code, out = self._run(capsys, monkeypatch, tmp_path, [], ["GHSA-future"])
+        assert code == 0
+        assert "1 ignored" in out.err
+
+    def test_past_date_entry_is_not_ignored(self, capsys, monkeypatch, tmp_path):
+        past = (date.today() - timedelta(days=1)).isoformat()
+        (tmp_path / ".pip-audit-ignore").write_text(f"GHSA-past {past}\n")
+        code, out = self._run(capsys, monkeypatch, tmp_path, [], ["GHSA-past"])
+        assert code == 1
+        assert "Found 1 known vulnerability in 1 package" in out.err
+        assert "ignored" not in out.err
+
+    def test_explicit_ignore_file_missing_is_fatal(self, capsys, monkeypatch, tmp_path):
+        code, out = self._run(
+            capsys, monkeypatch, tmp_path, ["--ignore-file", "nope.txt"], ["GHSA-x"]
+        )
+        assert code == 1
+        assert "ignore file not found" in out.err
+
+    def test_ignore_vuln_and_file_combine(self, capsys, monkeypatch, tmp_path):
+        (tmp_path / ".pip-audit-ignore").write_text("GHSA-file\n")
+        code, out = self._run(
+            capsys, monkeypatch, tmp_path, ["--ignore-vuln", "GHSA-cli"], ["GHSA-file", "GHSA-cli"]
+        )
+        assert code == 0
+        assert "2 ignored" in out.err

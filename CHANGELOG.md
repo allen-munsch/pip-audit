@@ -8,6 +8,13 @@ All versions prior to 0.0.9 are untracked.
 
 ## [Unreleased]
 
+### Added
+
+* CLI: Ignored vulnerabilities can now be recorded in a `.pip-audit-ignore`
+  file (or `--ignore-file`), with optional `YYYY-MM-DD` expiry dates after
+  which an entry stops being ignored. Entries without a date never expire,
+  preserving backwards compatibility with plain ID lists.
+
 ### Fixed
 
 * Editable requirements skipped with `--skip-editable` no longer require a hash

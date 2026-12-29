@@ -32,6 +32,7 @@ from pip_audit._format import (
     MarkdownFormat,
     VulnerabilityFormat,
 )
+from pip_audit._ignore import parse_ignore_file
 from pip_audit._service import EcosystemsService, OsvService, PyPIService
 from pip_audit._service.interface import ConnectionError as VulnServiceConnectionError
 from pip_audit._service.interface import (
@@ -385,6 +386,18 @@ def _parser() -> argparse.ArgumentParser:  # pragma: no cover
         ),
     )
     parser.add_argument(
+        "--ignore-file",
+        type=Path,
+        metavar="FILE",
+        default=None,
+        help=(
+            "path to an ignore file listing advisory IDs, each optionally followed by "
+            "a YYYY-MM-DD expiry date and a trailing # comment; entries past their "
+            "expiry date are no longer ignored. Defaults to .pip-audit-ignore in the "
+            "current directory, if it exists"
+        ),
+    )
+    parser.add_argument(
         "--disable-pip",
         action="store_true",
         help="don't use `pip` for dependency resolution; "
@@ -550,6 +563,21 @@ def audit() -> None:  # pragma: no cover
         skip_count = 0
         vuln_ignore_count = 0
         vulns_to_ignore = set(args.ignore_vulns)
+        if args.ignore_file is not None or Path(".pip-audit-ignore").exists():
+            ignore_path = (
+                args.ignore_file if args.ignore_file is not None else Path(".pip-audit-ignore")
+            )
+            if args.ignore_file is not None and not ignore_path.exists():
+                _fatal(f"ignore file not found: {ignore_path}")
+            parsed_ignores = parse_ignore_file(ignore_path)
+            vulns_to_ignore |= parsed_ignores.active_ids
+            for entry in parsed_ignores.expired:
+                logger.warning(
+                    f"{ignore_path}: ignoring expired entry {entry.advisory_id} "
+                    f"(expired {entry.expire_date})"
+                )
+            for lineno, raw, reason in parsed_ignores.errors:
+                logger.warning(f"{ignore_path}:{lineno}: {reason}")
         try:
             for spec, vulns in auditor.audit(source):
                 if spec.is_skipped():
